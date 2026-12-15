@@ -63,14 +63,13 @@ class ScheduleController extends GetxController {
         final emploiMap = map['emploiDuTemps'] as Map? ?? map;
         final classeMap = emploiMap['classe'] as Map?;
         final matiereMap = emploiMap['matiere'] as Map?;
+        final seanceMap = map['seance'] as Map?;
         final classeId = classeMap != null
             ? int.tryParse(classeMap['id']?.toString() ?? '')
             : null;
 
-        final statutLocal = _calculateStatus(
-            date,
-            emploiMap['heureDebut']?.toString(),
-            emploiMap['heureFin']?.toString());
+        final statutLocal = _statusForSeanceOrSchedule(seanceMap, date,
+            emploiMap['heureDebut']?.toString(), emploiMap['heureFin']?.toString());
 
         return {
           'id': emploiMap['id'],
@@ -84,6 +83,7 @@ class ScheduleController extends GetxController {
           'heureFin': emploiMap['heureFin']?.toString() ?? '',
           'statut': _statutLabel(statutLocal),
           'statutRaw': statutLocal,
+          'seanceId': seanceMap?['id'],
           'color': _statutColor(statutLocal),
         };
       }).toList()
@@ -109,14 +109,13 @@ class ScheduleController extends GetxController {
           final emploiMap = map['emploiDuTemps'] as Map? ?? map;
           final classeMap = emploiMap['classe'] as Map?;
           final matiereMap = emploiMap['matiere'] as Map?;
+          final seanceMap = map['seance'] as Map?;
           final classeId = classeMap != null
               ? int.tryParse(classeMap['id']?.toString() ?? '')
               : null;
 
-          final statutLocal = _calculateStatus(
-              day,
-              emploiMap['heureDebut']?.toString(),
-              emploiMap['heureFin']?.toString());
+          final statutLocal = _statusForSeanceOrSchedule(seanceMap, day,
+              emploiMap['heureDebut']?.toString(), emploiMap['heureFin']?.toString());
 
           allWeek.add({
             'id': emploiMap['id'],
@@ -130,6 +129,7 @@ class ScheduleController extends GetxController {
             'heureFin': emploiMap['heureFin']?.toString() ?? '',
             'statut': _statutLabel(statutLocal),
             'statutRaw': statutLocal,
+            'seanceId': seanceMap?['id'],
             'color': _statutColor(statutLocal),
           });
         }
@@ -163,6 +163,20 @@ class ScheduleController extends GetxController {
       return 'PLANIFIEE';
     } catch (_) {
       return 'PLANIFIEE';
+    }
+  }
+
+  String _statusForSeanceOrSchedule(
+      Map? seance, DateTime date, String? start, String? end) {
+    switch (seance?['statut']?.toString()) {
+      case 'EN_COURS':
+        return 'EN_COURS';
+      case 'TERMINEE':
+        return 'TERMINEE';
+      case 'NON_EFFECTUEE':
+        return 'NON_EFFECTUEE';
+      default:
+        return _calculateStatus(date, start, end);
     }
   }
 

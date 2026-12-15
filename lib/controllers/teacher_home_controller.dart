@@ -161,7 +161,7 @@ class TeacherHomeController extends GetxController {
 
   /// Récupère toutes les données du tableau de bord en parallèle
   Future<void> fetchDashboardData() async {
-    isLoading.value = true;
+    if (seances.isEmpty) isLoading.value = true;
     error.value = '';
     try {
       teacherName.value = _session.teacherName;
@@ -247,7 +247,7 @@ class TeacherHomeController extends GetxController {
       if (prochaineData != null && prochaineData['message'] == null) {
         prochaineSeance.value = prochaineData;
       } else {
-        prochaineSeance.clear();
+        prochaineSeance.value = prochaineData ?? {};
       }
 
       // 4. Moyennes matière en cours

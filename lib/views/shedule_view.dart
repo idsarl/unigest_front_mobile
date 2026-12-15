@@ -100,12 +100,24 @@ class ScheduleView extends StatelessWidget {
                     ...controller.seances.asMap().entries.map((entry) {
                       final s = entry.value;
                       final color = _colorFromKey(s['color'] as String);
-                      return _buildCourseCard(
+                      final courseCard = _buildCourseCard(
                         startTime: _formatTime(s['heureDebut'] as String),
                         endTime: _formatTime(s['heureFin'] as String),
                         subject: s['matiere'] as String,
                         className: s['classe'] as String,
                         duration: _durationLabel(s['heureDebut'] as String, s['heureFin'] as String),
+                      );
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (s['statut'] != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Text(s['statut'] as String,
+                                  style: AppTextStyles.bodySecondary.copyWith(color: color)),
+                            ),
+                          courseCard,
+                        ],
                       );
                     }),
                 ],
