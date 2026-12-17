@@ -15,7 +15,7 @@ L'interface enseignant (branche `feature_enseignant`) comprend :
 ### Système d'Authentification
 - Page de connexion avec design moderne (inscription non disponible sur cette page)
 - Animation fluides et interface utilisateur intuitive
-- Connexion via API backend Spring Boot (port 5200)
+- Connexion via API backend Spring Boot (port 5400 en local, https://api.lyuni-gest.com en production)
 - Les parents et enseignants reçoivent des identifiants pour se connecter
 - Les élèves peuvent s'inscrire via un mécanisme séparé (à implémenter)
 - Comptes de test pour faciliter les tests :
@@ -142,8 +142,8 @@ Le système de notes différencie les moyennes par trimestre :
 ## 🚦 Installation et Exécution
 
 ### Prérequis
-- Flutter SDK (version 3.0 ou supérieure)
-- Dart SDK
+- Flutter SDK récent (testé avec Flutter 3.47.5 ; le projet utilise `intl ^0.20.3`, imposé par `flutter_localizations`)
+- Android : Java 17, Android Gradle Plugin 8.11.1, Kotlin 2.2.20, Gradle 8.14 (minimums exigés par cette version de Flutter)
 - Xcode (pour iOS) ou Android Studio (pour Android)
 
 ### Étapes d'installation
@@ -159,16 +159,31 @@ cd unigest_front_mobile
 flutter pub get
 ```
 
-3. Lancer l'application :
+3. Lancer l'application en choisissant le serveur :
 ```bash
+# Production (par défaut) : https://api.lyuni-gest.com
 flutter run
+
+# Back local (port 5400) : émulateur Android -> 10.0.2.2, simulateur iOS / web -> localhost
+flutter run --dart-define=ENV=dev
+
+# Téléphone physique sur le même Wi-Fi que le PC qui fait tourner le back
+flutter run --dart-define=API_URL=http://<IP-du-PC>:5400
 ```
+
+L'adresse du serveur est définie à un seul endroit : `lib/core/config/app_config.dart`
+(`serverUrl`, `baseUrl` = serverUrl + `/api`, `wsUrl` = serverUrl + `/ws`). Ne pas écrire d'adresse
+en dur ailleurs. Le HTTP non chiffré n'est autorisé qu'en debug sur Android
+(`android/app/src/debug/AndroidManifest.xml`) ; l'application publiée reste en HTTPS.
+
+Vérifier la configuration : `flutter test test/app_config_test.dart --dart-define=ENV=dev`
 
 ### Comptes de Test
 
-Pour tester l'application :
-- **Parent** : Email `parent@test.com`, Mot de passe : (n'importe quoi)
-- **Élève** : Email `student@test.com`, Mot de passe : (n'importe quoi)
+Comptes créés par le jeu de données de démonstration du back (base locale uniquement) :
+- **Parent** : `parent@unigest.com` / `123456`
+- **Enseignant** : `prof@unigest.com` / `123456`
+- **Élève** : `student1@unigest.com` / `123456`
 
 ## 🔧 Configuration
 

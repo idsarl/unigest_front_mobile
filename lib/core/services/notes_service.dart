@@ -30,16 +30,44 @@ class NotesService {
     }
   }
 
-  // Calculer la moyenne d'un étudiant pour une période
-  static Future<double> getStudentAverage(int studentId, int periode) async {
+  // Moyenne officielle d'un étudiant pour une période (calculée par le back :
+  // moyenne par matière puis pondérée par le coefficient de la matière).
+  static Future<double> getStudentAverage(int studentId, int periode,
+      {String typePeriode = 'TRIMESTRE'}) async {
     try {
       final response = await ApiService.get(
-        '/notes/etudiant/$studentId/moyenne?periode=$periode&typePeriode=TRIMESTRE',
+        '/notes/etudiant/$studentId/moyenne?periode=$periode&typePeriode=$typePeriode',
       );
-      return ApiService.decodeJson(response);
+      final v = ApiService.decodeJson(response);
+      return v is num ? v.toDouble() : double.tryParse('$v') ?? 0.0;
     } catch (e) {
       throw ErrorHandler.handleException(e);
     }
+  }
+
+  /// Type de période utilisé par l'école, déduit des notes (le plus fréquent).
+  static String typePeriodeDominant(List<NoteModel> notes) {
+    final sem = notes.where((n) => n.typePeriode == 'SEMESTRE').length;
+    return sem > notes.length - sem ? 'SEMESTRE' : 'TRIMESTRE';
+  }
+
+  /// Moyennes officielles (back) de chaque période présente dans les notes,
+  /// pour le type de période dominant. Clé = numéro de période.
+  /// Même calcul que le bulletin, au lieu d'une moyenne approximative côté mobile.
+  static Future<Map<int, double>> moyennesOfficielles(
+      int studentId, List<NoteModel> notes) async {
+    final type = typePeriodeDominant(notes);
+    final periodes = notes
+        .where((n) => n.typePeriode == type)
+        .map((n) => n.trimestre)
+        .toSet()
+        .toList()
+      ..sort();
+    final result = <int, double>{};
+    for (final p in periodes) {
+      result[p] = await getStudentAverage(studentId, p, typePeriode: type);
+    }
+    return result;
   }
 
   // Convertir le JSON du backend en NoteModel
@@ -58,6 +86,7 @@ class NotesService {
       type: _mapTypeNote(json['type']),
       comment: null,
       trimestre: json['periode'] ?? 1,
+      typePeriode: json['typePeriode']?.toString() ?? 'TRIMESTRE',
     );
   }
 
@@ -68,6 +97,9 @@ class NotesService {
     if (typeStr.contains('devoir')) return 'devoir';
     if (typeStr.contains('interrogation')) return 'interrogation';
     if (typeStr.contains('examen')) return 'examen';
+    if (typeStr.contains('composition')) return 'composition';
+    if (typeStr == 'tp') return 'tp';
+    if (typeStr.contains('participation')) return 'participation';
     return 'devoir';
   }
 }

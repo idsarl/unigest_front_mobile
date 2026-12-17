@@ -31,6 +31,10 @@ class PaiementResumeModel {
   final double totalPaye;
   final double resteAPayer;
   final String statutPaiement;
+  /// Impayés cumulés des années scolaires précédentes.
+  final double arriereAnterieur;
+  /// Reste à payer de l'année + arriérés.
+  final double totalGlobalDu;
 
   PaiementResumeModel({
     required this.totalBrut,
@@ -39,6 +43,8 @@ class PaiementResumeModel {
     required this.totalPaye,
     required this.resteAPayer,
     required this.statutPaiement,
+    this.arriereAnterieur = 0,
+    this.totalGlobalDu = 0,
   });
 
   factory PaiementResumeModel.fromJson(Map<String, dynamic> json) {
@@ -49,6 +55,8 @@ class PaiementResumeModel {
       totalPaye: (json['totalPaye'] ?? 0).toDouble(),
       resteAPayer: (json['resteAPayer'] ?? 0).toDouble(),
       statutPaiement: json['statutPaiement']?.toString() ?? 'IMPAYE',
+      arriereAnterieur: (json['arriereAnterieur'] ?? 0).toDouble(),
+      totalGlobalDu: (json['totalGlobalDu'] ?? json['resteAPayer'] ?? 0).toDouble(),
     );
   }
 }

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide ErrorWidget;
 import 'package:get/get.dart';
 import '../controllers/child_details_controller.dart';
 import '../../../core/theme/app_colors.dart';
@@ -8,6 +8,7 @@ import '../../../models/bulletin_model.dart';
 import '../../../models/paiement_model.dart';
 import '../../../models/message_model.dart';
 import '../../../widgets/common/state_widgets.dart';
+import '../../../widgets/common/warning_banner.dart';
 import '../../../widgets/parent/note_card.dart';
 import '../../../widgets/parent/absence_card.dart';
 import '../../../widgets/parent/emploi_card.dart';
@@ -33,8 +34,20 @@ class ChildDetailsView extends GetView<ChildDetailsController> {
         if (controller.isLoading) {
           return const LoadingWidget();
         }
+        if (controller.error != null && controller.notes.isEmpty &&
+            controller.absences.isEmpty) {
+          return ErrorWidget(
+            title: 'Chargement impossible',
+            message: 'Vérifiez votre connexion puis réessayez.',
+            onRetry: controller.loadAllData,
+          );
+        }
         return Column(
           children: [
+            WarningBanner(
+              message: controller.avertissement.value,
+              onRetry: controller.loadAllData,
+            ),
             _buildInfoSection(),
             _buildTabBar(),
             Expanded(
@@ -48,9 +61,12 @@ class ChildDetailsView extends GetView<ChildDetailsController> {
 
   Widget _buildInfoSection() {
     final child = controller.child.value;
-    final absenceCount = controller.absences.length;
+    // Même règle que l'accueil : les retards ne sont pas comptés comme absences
+    final absencesSeules =
+        controller.absences.where((absence) => absence.type == 'absence');
+    final absenceCount = absencesSeules.length;
     final justifiedCount =
-        controller.absences.where((absence) => absence.justified).length;
+        absencesSeules.where((absence) => absence.justified).length;
 
     return Container(
       margin: const EdgeInsets.all(AppSpacing.m),
@@ -375,7 +391,7 @@ class ChildDetailsView extends GetView<ChildDetailsController> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Premier trimestre',
+                  'Année en cours',
                   style: AppTextStyles.label,
                 ),
                 SizedBox(height: 6),
@@ -567,7 +583,7 @@ class ChildDetailsView extends GetView<ChildDetailsController> {
         _buildTeacherSelector(),
         Expanded(
           child: Obx(() {
-            if (controller.isLoading) {
+            if (controller.isLoadingMessages.value) {
               return const LoadingWidget();
             }
             if (controller.selectedTeacher.value == null) {
@@ -689,7 +705,7 @@ class ChildDetailsView extends GetView<ChildDetailsController> {
   }
 
   Widget _buildMessageBubble(MessageModel message) {
-    final isFromUser = message.senderId == 'parent';
+    final isFromUser = message.isMine;
 
     return Align(
       alignment: isFromUser ? Alignment.centerRight : Alignment.centerLeft,
@@ -766,18 +782,7 @@ class ChildDetailsView extends GetView<ChildDetailsController> {
       ),
       child: Row(
         children: [
-          Container(
-            decoration: BoxDecoration(
-              color: AppColors.primary.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: IconButton(
-              icon: const Icon(Icons.attach_file, size: AppIconSize.m - 4),
-              onPressed: () {},
-              color: AppColors.primary,
-            ),
-          ),
-          const SizedBox(width: 8),
+          // Pièces jointes et messages vocaux : pas encore disponibles côté parent
           Expanded(
             child: Container(
               decoration: BoxDecoration(
@@ -786,6 +791,9 @@ class ChildDetailsView extends GetView<ChildDetailsController> {
                 border: Border.all(color: AppColors.divider, width: 1),
               ),
               child: TextField(
+                controller: controller.messageController,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => controller.sendMessage(),
                 onChanged: (value) => controller.messageText.value = value,
                 decoration: InputDecoration(
                   hintText: 'Écrire un message...',
@@ -795,18 +803,6 @@ class ChildDetailsView extends GetView<ChildDetailsController> {
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 ),
               ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            decoration: BoxDecoration(
-              color: AppColors.primary.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: IconButton(
-              icon: const Icon(Icons.mic, size: AppIconSize.m - 4),
-              onPressed: () {},
-              color: AppColors.primary,
             ),
           ),
           const SizedBox(width: 8),
@@ -822,10 +818,19 @@ class ChildDetailsView extends GetView<ChildDetailsController> {
                 ),
               ],
             ),
-            child: IconButton(
-              icon: const Icon(Icons.send, color: Colors.white, size: AppIconSize.m - 4),
-              onPressed: controller.sendMessage,
-            ),
+            child: Obx(() => IconButton(
+                  icon: controller.isSendingMessage.value
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white))
+                      : const Icon(Icons.send,
+                          color: Colors.white, size: AppIconSize.m - 4),
+                  onPressed: controller.isSendingMessage.value
+                      ? null
+                      : controller.sendMessage,
+                )),
           ),
         ],
       ),
@@ -844,8 +849,12 @@ class ChildDetailsView extends GetView<ChildDetailsController> {
           "Aucun bulletin n'a encore été publié pour cet enfant.",
         );
       }
+      // Plus récent d'abord : année puis période (comme le back)
       final sorted = [...controller.bulletins]
-        ..sort((a, b) => b.periode.compareTo(a.periode));
+        ..sort((a, b) {
+          final byYear = b.anneeScolaire.compareTo(a.anneeScolaire);
+          return byYear != 0 ? byYear : b.periode.compareTo(a.periode);
+        });
       return SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -1060,8 +1069,16 @@ class ChildDetailsView extends GetView<ChildDetailsController> {
           _buildPaiementResumeLine('Net à payer', resume.totalNet),
           _buildPaiementResumeLine('Déjà payé', resume.totalPaye),
           const Divider(height: 24),
-          _buildPaiementResumeLine('Reste à payer', resume.resteAPayer,
-              emphasize: true),
+          _buildPaiementResumeLine('Reste à payer (année)', resume.resteAPayer,
+              emphasize: resume.arriereAnterieur <= 0),
+          // Impayés des années précédentes (calculés par le back)
+          if (resume.arriereAnterieur > 0) ...[
+            _buildPaiementResumeLine(
+                'Arriérés des années précédentes', resume.arriereAnterieur),
+            const Divider(height: 24),
+            _buildPaiementResumeLine('Total dû', resume.totalGlobalDu,
+                emphasize: true),
+          ],
         ],
       ),
     );

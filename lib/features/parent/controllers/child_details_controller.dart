@@ -1,5 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:stomp_dart_client/stomp.dart';
+import 'package:stomp_dart_client/stomp_config.dart';
+import '../../../core/config/app_config.dart';
+import '../../../core/session/app_session.dart';
 import '../../../core/state_management/getx_helpers.dart';
 import '../../../core/services/api_service.dart';
 import '../../../core/services/notes_service.dart';
@@ -34,7 +40,22 @@ class ChildDetailsController extends BaseController
   final RxBool isDownloadingBulletin = false.obs;
   final RxList<PaiementModel> paiements = <PaiementModel>[].obs;
   final Rx<PaiementResumeModel?> paiementResume = Rx<PaiementResumeModel?>(null);
+
+  /// Chargement de la conversation seulement (sans masquer tout l'écran).
+  final RxBool isLoadingMessages = false.obs;
+  final RxBool isSendingMessage = false.obs;
+
+  /// Une partie des données n'a pas pu être chargée (les autres restent affichées).
+  final RxString avertissement = ''.obs;
+
+  /// Champ de saisie du message (vidé après l'envoi).
+  final TextEditingController messageController = TextEditingController();
+
   late TabController tabController;
+  StompClient? _stomp;
+
+  int get _childId => int.tryParse(child.value?.id ?? '') ?? 0;
+  int get _parentId => Get.find<AuthController>().userId.value;
 
   @override
   void onInit() {
@@ -44,97 +65,91 @@ class ChildDetailsController extends BaseController
       child.value = Get.arguments as ChildModel;
       loadAllData();
     }
+    _connectTempsReel();
+  }
+
+  @override
+  void onClose() {
+    _stomp?.deactivate();
+    messageController.dispose();
+    tabController.dispose();
+    super.onClose();
   }
 
   Future<void> loadAllData() async {
     setLoading(true);
+    final echecs = <String>[];
+    Future<void> charger(String nom, Future<void> Function() action) async {
+      try {
+        await action();
+      } catch (_) {
+        echecs.add(nom);
+      }
+    }
+
     try {
-      final childIdVal = int.tryParse(child.value?.id ?? '') ?? 0;
+      final childIdVal = _childId;
       final className = child.value?.className ?? '';
       final classId = int.tryParse(child.value?.classId ?? '');
 
-      if (childIdVal != 0 && className.isNotEmpty) {
-        // Charger les données en parallèle
-        final results = await Future.wait([
-          NotesService.getNotesByStudentId(childIdVal),
-          AbsencesService.getAbsencesByStudentId(childIdVal),
-          EmploiService.getEmploiDuTemps(
-            className,
-            childIdVal,
-            classId: classId,
-          ),
+      if (childIdVal != 0) {
+        // Chaque bloc est indépendant : une panne sur l'un ne vide pas les autres.
+        await Future.wait([
+          charger('notes', () => _chargerNotes(childIdVal)),
+          charger('absences', () async {
+            absences.value =
+                await AbsencesService.getAbsencesByStudentId(childIdVal);
+          }),
+          charger('emploi du temps', () async {
+            emploiDuTemps.value = await EmploiService.getEmploiDuTemps(
+              className,
+              childIdVal,
+              classId: classId,
+            );
+          }),
         ]);
-
-        notes.value = results[0] as List<NoteModel>;
-        absences.value = results[1] as List<AbsenceModel>;
-        emploiDuTemps.value = results[2] as List<EmploiModel>;
-
-        // Calculer la moyenne générale
-        if (notes.isNotEmpty) {
-          double total = 0.0;
-          double totalCoeff = 0.0;
-          for (var note in notes) {
-            final coeff = double.tryParse(note.coefficient) ?? 1.0;
-            total += note.value * coeff;
-            totalCoeff += coeff;
-          }
-          generalAverage.value = totalCoeff > 0
-              ? double.parse((total / totalCoeff).toStringAsFixed(2))
-              : 0.0;
-        } else {
-          generalAverage.value = 0.0;
-        }
       }
 
-      // Charger les enseignants, bulletins et paiements séparément :
-      // leur absence ne doit pas empêcher l'affichage des notes/absences/emploi.
-      loadTeachers();
-      loadBulletins();
-      loadPaiements();
+      // Enseignants, bulletins, paiements : ne bloquent pas le reste.
+      await Future.wait([
+        charger('enseignants', loadTeachers),
+        loadBulletins(),
+        loadPaiements(),
+      ]);
 
-      clearError();
-    } catch (e) {
-      setError(e.toString());
+      avertissement.value = echecs.isEmpty
+          ? ''
+          : 'Impossible de charger : ${echecs.join(', ')}. Tirez vers le bas pour réessayer.';
+      if (echecs.length >= 3) {
+        setError('Serveur injoignable');
+      } else {
+        clearError();
+      }
     } finally {
       setLoading(false);
     }
   }
 
-  @override
-  void onClose() {
-    tabController.dispose();
-    super.onClose();
+  /// Notes + moyenne générale officielle (back) : moyenne des périodes,
+  /// chacune calculée comme sur le bulletin.
+  Future<void> _chargerNotes(int childIdVal) async {
+    notes.value = await NotesService.getNotesByStudentId(childIdVal);
+    generalAverage.value = 0.0;
+    if (notes.isEmpty) return;
+    final moyennes = await NotesService.moyennesOfficielles(childIdVal, notes);
+    if (moyennes.isNotEmpty) {
+      final m = moyennes.values.reduce((a, b) => a + b) / moyennes.length;
+      generalAverage.value = double.parse(m.toStringAsFixed(2));
+    }
   }
 
   Future<void> loadNotes() async {
-    setLoading(true);
     try {
-      final childIdVal = int.tryParse(child.value?.id ?? '') ?? 0;
-      if (childIdVal != 0) {
-        final list = await NotesService.getNotesByStudentId(childIdVal);
-        notes.value = list;
-
-        // Calculer la moyenne générale réelle
-        if (list.isNotEmpty) {
-          double total = 0.0;
-          double totalCoeff = 0.0;
-          for (var note in list) {
-            final coeff = double.tryParse(note.coefficient) ?? 1.0;
-            total += note.value * coeff;
-            totalCoeff += coeff;
-          }
-          generalAverage.value = totalCoeff > 0
-              ? double.parse((total / totalCoeff).toStringAsFixed(2))
-              : 0.0;
-        } else {
-          generalAverage.value = 0.0;
-        }
-      }
+      if (_childId != 0) await _chargerNotes(_childId);
       clearError();
     } catch (e) {
-      setError(e.toString());
-    } finally {
-      setLoading(false);
+      Get.snackbar('Notes', 'Chargement impossible. Vérifiez votre connexion.',
+          snackPosition: SnackPosition.BOTTOM);
     }
   }
 
@@ -142,10 +157,7 @@ class ChildDetailsController extends BaseController
     final Map<String, List<double>> subjectNotes = {};
 
     for (var note in notes) {
-      if (!subjectNotes.containsKey(note.subject)) {
-        subjectNotes[note.subject] = [];
-      }
-      subjectNotes[note.subject]!.add(note.value);
+      subjectNotes.putIfAbsent(note.subject, () => []).add(note.value);
     }
 
     final Map<String, double> averages = {};
@@ -159,72 +171,84 @@ class ChildDetailsController extends BaseController
   }
 
   Future<void> loadAbsences() async {
-    setLoading(true);
     try {
-      final childIdVal = int.tryParse(child.value?.id ?? '') ?? 0;
-      if (childIdVal != 0) {
-        absences.value =
-            await AbsencesService.getAbsencesByStudentId(childIdVal);
+      if (_childId != 0) {
+        absences.value = await AbsencesService.getAbsencesByStudentId(_childId);
       }
-      clearError();
-    } catch (e) {
-      setError(e.toString());
-    } finally {
-      setLoading(false);
+    } catch (_) {
+      Get.snackbar('Absences', 'Chargement impossible. Vérifiez votre connexion.',
+          snackPosition: SnackPosition.BOTTOM);
     }
   }
 
   Future<void> loadEmploiDuTemps() async {
-    setLoading(true);
     try {
-      final childIdVal = int.tryParse(child.value?.id ?? '') ?? 0;
       final className = child.value?.className ?? '';
       final classId = int.tryParse(child.value?.classId ?? '');
-      if (childIdVal != 0 && className.isNotEmpty) {
+      if (_childId != 0) {
         emploiDuTemps.value = await EmploiService.getEmploiDuTemps(
           className,
-          childIdVal,
+          _childId,
           classId: classId,
         );
       }
-      clearError();
-    } catch (e) {
-      setError(e.toString());
-    } finally {
-      setLoading(false);
+    } catch (_) {
+      Get.snackbar('Emploi du temps',
+          'Chargement impossible. Vérifiez votre connexion.',
+          snackPosition: SnackPosition.BOTTOM);
     }
   }
 
+  /// Enseignants de la classe de l'enfant (d'après son emploi du temps),
+  /// et non tous les enseignants de l'école.
   Future<void> loadTeachers() async {
-    setLoading(true);
-    try {
-      final response = await ApiService.get('/enseignants');
-      if (response.statusCode == 200) {
-        final List<dynamic> data = ApiService.decodeJson(response);
-        teachers.value = data
-            .map((json) => TeacherModel(
-                  id: json['id']?.toString() ?? '',
-                  firstName: json['prenom'] ?? '',
-                  lastName: json['nom'] ?? '',
-                  subject: json['specialite'] ?? 'Matière',
-                  email: json['email'] ?? '',
-                ))
-            .toList();
-      }
-      clearError();
-    } catch (e) {
-      setError(e.toString());
-    } finally {
-      setLoading(false);
+    final classId = int.tryParse(child.value?.classId ?? '');
+    if (classId == null || classId <= 0) {
+      teachers.clear();
+      return;
     }
+    final response = await ApiService.get('/emplois-du-temps/classe/$classId');
+    final data = ApiService.decodeJson(response);
+    final parId = <String, TeacherModel>{};
+    final matieres = <String, Set<String>>{};
+    if (data is List) {
+      for (final e in data) {
+        if (e is! Map) continue;
+        final ens = e['enseignant'];
+        if (ens is! Map || ens['id'] == null) continue;
+        final id = ens['id'].toString();
+        final matiere = (e['matiere'] as Map?)?['nom']?.toString();
+        if (matiere != null) matieres.putIfAbsent(id, () => {}).add(matiere);
+        parId.putIfAbsent(
+          id,
+          () => TeacherModel(
+            id: id,
+            firstName: ens['prenom']?.toString() ?? '',
+            lastName: ens['nom']?.toString() ?? '',
+            subject: '',
+            email: ens['email']?.toString() ?? '',
+          ),
+        );
+      }
+    }
+    teachers.value = parId.values
+        .map((t) => TeacherModel(
+              id: t.id,
+              firstName: t.firstName,
+              lastName: t.lastName,
+              subject: (matieres[t.id] ?? {}).join(', ').isEmpty
+                  ? 'Enseignant'
+                  : (matieres[t.id] ?? {}).join(', '),
+              email: t.email,
+            ))
+        .toList()
+      ..sort((a, b) => a.lastName.compareTo(b.lastName));
   }
 
   Future<void> loadBulletins() async {
     try {
-      final childIdVal = int.tryParse(child.value?.id ?? '') ?? 0;
-      if (childIdVal != 0) {
-        bulletins.value =
-            await BulletinService.getBulletinsByStudentId(childIdVal);
+      if (_childId != 0) {
+        bulletins.value = await BulletinService.getBulletinsByStudentId(_childId);
       }
     } catch (_) {
       // Aucun bulletin publié pour l'instant : pas une erreur bloquante.
@@ -240,28 +264,33 @@ class ChildDetailsController extends BaseController
           'bulletin_${bulletin.periodeLabel.replaceAll(' ', '_')}.pdf';
       await BulletinService.downloadAndOpenPdf(bulletin.id, fileName);
     } catch (e) {
-      setError('Impossible de télécharger le bulletin : $e');
+      Get.snackbar('Téléchargement impossible',
+          'Le bulletin n\'a pas pu être téléchargé. Vérifiez votre connexion.',
+          snackPosition: SnackPosition.BOTTOM);
     } finally {
       isDownloadingBulletin.value = false;
     }
   }
 
+  /// Paiements et résumé de l'année active (le back liste les paiements de
+  /// l'année active) ; le résumé inclut les arriérés des années précédentes.
   Future<void> loadPaiements() async {
     try {
-      final childIdVal = int.tryParse(child.value?.id ?? '') ?? 0;
-      if (childIdVal == 0) return;
+      if (_childId == 0) return;
 
-      paiements.value =
-          await PaiementService.getPaiementsByStudentId(childIdVal);
+      paiements.value = await PaiementService.getPaiementsByStudentId(_childId);
 
       final inscriptionsResponse =
-          await ApiService.get('/inscriptions/etudiant/$childIdVal');
-      final inscriptions =
-          ApiService.decodeJson(inscriptionsResponse) as List<dynamic>;
+          await ApiService.get('/inscriptions/etudiant/$_childId');
+      final inscriptions = (ApiService.decodeJson(inscriptionsResponse) as List)
+          .whereType<Map<String, dynamic>>()
+          .toList();
       if (inscriptions.isNotEmpty) {
-        final inscription = inscriptions.first as Map<String, dynamic>;
-        final inscriptionId =
-            int.tryParse(inscription['id']?.toString() ?? '');
+        final inscription = inscriptions.firstWhereOrNull(
+              (i) => (i['anneeScolaire'] as Map?)?['active'] == true,
+            ) ??
+            inscriptions.first;
+        final inscriptionId = int.tryParse(inscription['id']?.toString() ?? '');
         if (inscriptionId != null) {
           paiementResume.value = await PaiementService.getResume(inscriptionId);
         }
@@ -274,50 +303,85 @@ class ChildDetailsController extends BaseController
   }
 
   Future<void> loadMessages() async {
-    setLoading(true);
+    final teacherIdVal = int.tryParse(selectedTeacher.value?.id ?? '') ?? 0;
+    if (_parentId == 0 || teacherIdVal == 0) return;
+    isLoadingMessages.value = true;
     try {
-      final authController = Get.find<AuthController>();
-      final parentId = authController.userId.value;
-      final teacherIdVal = int.tryParse(selectedTeacher.value?.id ?? '') ?? 0;
-
-      if (parentId != 0 && teacherIdVal != 0) {
-        messages.value =
-            await MessagesService.getMessages(parentId, teacherIdVal);
-      }
-      clearError();
-    } catch (e) {
-      setError(e.toString());
+      messages.value = await MessagesService.getMessages(_parentId, teacherIdVal);
+    } catch (_) {
+      Get.snackbar('Messages', 'Chargement impossible. Vérifiez votre connexion.',
+          snackPosition: SnackPosition.BOTTOM);
     } finally {
-      setLoading(false);
+      isLoadingMessages.value = false;
     }
   }
 
   void selectTeacher(TeacherModel? teacher) {
     selectedTeacher.value = teacher;
+    messages.clear();
     if (teacher != null) {
       loadMessages();
     }
   }
 
   Future<void> sendMessage() async {
-    if (messageText.value.trim().isEmpty || selectedTeacher.value == null) {
+    final content = messageText.value.trim();
+    if (content.isEmpty || selectedTeacher.value == null || isSendingMessage.value) {
       return;
     }
+    final teacherIdVal = int.tryParse(selectedTeacher.value?.id ?? '') ?? 0;
+    if (_parentId == 0 || teacherIdVal == 0) return;
 
+    isSendingMessage.value = true;
     try {
-      final authController = Get.find<AuthController>();
-      final parentId = authController.userId.value;
-      final teacherIdVal = int.tryParse(selectedTeacher.value?.id ?? '') ?? 0;
-      final content = messageText.value.trim();
-
-      if (parentId != 0 && teacherIdVal != 0) {
-        final sentMessage =
-            await MessagesService.sendMessage(parentId, teacherIdVal, content);
-        messages.add(sentMessage);
-        messageText.value = '';
-      }
+      final sentMessage =
+          await MessagesService.sendMessage(_parentId, teacherIdVal, content);
+      messages.add(sentMessage);
+      messageText.value = '';
+      messageController.clear();
     } catch (e) {
-      setError(e.toString());
+      Get.snackbar('Envoi impossible',
+          'Le message n\'a pas été envoyé. Vérifiez votre connexion.',
+          snackPosition: SnackPosition.BOTTOM);
+    } finally {
+      isSendingMessage.value = false;
     }
+  }
+
+  /// Réception des messages en temps réel (canal /topic/messages/{monId}).
+  void _connectTempsReel() {
+    final token = AppSession.instance.token;
+    final meId = AppSession.instance.teacherId;
+    if (token == null || token.isEmpty || meId == 0) return;
+    _stomp = StompClient(
+      config: StompConfig.sockJS(
+        url: AppConfig.wsUrl,
+        stompConnectHeaders: {'Authorization': 'Bearer $token'},
+        webSocketConnectHeaders: {'Authorization': 'Bearer $token'},
+        reconnectDelay: const Duration(seconds: 10),
+        onConnect: (_) {
+          _stomp?.subscribe(
+            destination: '/topic/messages/$meId',
+            callback: (frame) {
+              if (frame.body == null) return;
+              try {
+                final json = jsonDecode(frame.body!) as Map<String, dynamic>;
+                final msg = MessagesService.fromBackend(json, meId: meId);
+                final teacherId = selectedTeacher.value?.id;
+                // N'ajouter que si la conversation ouverte est celle de l'expéditeur
+                if (teacherId != null &&
+                    msg.senderId == teacherId &&
+                    !messages.any((m) => m.id == msg.id)) {
+                  messages.add(msg);
+                }
+              } catch (_) {}
+            },
+          );
+        },
+        onWebSocketError: (_) {},
+        onStompError: (_) {},
+      ),
+    );
+    _stomp?.activate();
   }
 }

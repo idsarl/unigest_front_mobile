@@ -587,7 +587,15 @@ class TeacherHomeView extends StatelessWidget {
                 else if (statut == 'Non effectuée')
                   _buildStatusPill('Non effectuée', color: AppColors.error)
                 else
-                  const SizedBox.shrink()
+                  // Séance planifiée par le back : on peut la démarrer.
+                  ElevatedButton(
+                    onPressed: () => _confirmAction(
+                      title: 'Démarrer la séance',
+                      message: 'Voulez-vous vraiment démarrer cette séance ?',
+                      onConfirm: () => controller.demarrerSeance(index),
+                    ),
+                    child: const Text('Démarrer'),
+                  )
               else // seance == null (pas encore démarrée)
                 if (statut == 'Non effectuée')
                   _buildStatusPill('Non effectuée', color: AppColors.error)

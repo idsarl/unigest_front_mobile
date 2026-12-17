@@ -1,5 +1,5 @@
+import 'package:unigest_app/core/config/app_config.dart';
 import 'package:get/get.dart';
-import '../../../core/constants/app_constants.dart';
 import '../../../core/utils/error_handler.dart';
 import '../../../models/user.dart';
 import '../../../services/auth_service.dart';
@@ -120,7 +120,7 @@ class AuthController extends GetxController {
     if (msg.contains('SocketException') ||
         msg.contains('Failed host lookup') ||
         msg.contains('Connection refused')) {
-      return 'Impossible de joindre le serveur (${AppConstants.baseUrl}).';
+      return 'Impossible de joindre le serveur (${AppConfig.serverUrl}).';
     }
     if (e is UnauthorizedException || e is ForbiddenException) {
       return 'Email ou mot de passe incorrect';

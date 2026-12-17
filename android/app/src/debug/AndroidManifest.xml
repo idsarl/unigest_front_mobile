@@ -4,4 +4,8 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+
+    <!-- Debug uniquement : autorise le HTTP non chiffré pour tester contre le back local
+         (flutter run avec ENV=dev). L'application publiée (release) reste en HTTPS seul. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

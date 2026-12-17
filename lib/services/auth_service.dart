@@ -1,5 +1,6 @@
 import '../core/services/api_service.dart' as core_api;
 import '../core/session/app_session.dart';
+import '../core/storage/hive_service.dart';
 import '../models/user.dart';
 import 'api_service.dart';
 
@@ -103,5 +104,6 @@ class AuthService {
     await _api.clearQueuedRequests();
     core_api.ApiService.clearToken();
     await _session.clearStorage();
+    await HiveService.instance.clearUserCache();
   }
 }

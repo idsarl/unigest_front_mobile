@@ -173,6 +173,15 @@ class TeacherProfileView extends StatelessWidget {
                               isEmail: true),
                           const SizedBox(height: 15),
 
+                          // Mot de passe actuel (exigé par le back pour en changer)
+                          _buildTextFieldLabel(
+                              'Mot de passe actuel (pour changer de mot de passe)'),
+                          const SizedBox(height: 8),
+                          _buildTextField(controller.currentPasswordController,
+                              'Mot de passe actuel', Icons.lock_outline,
+                              isPassword: true),
+                          const SizedBox(height: 15),
+
                           // Champ Nouveau mot de passe
                           _buildTextFieldLabel(
                               'Nouveau mot de passe (optionnel)'),

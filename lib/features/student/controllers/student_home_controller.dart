@@ -76,81 +76,88 @@ class StudentHomeController extends BaseController {
     }
   }
 
+  /// Avertissement si une partie des données n'a pas pu être chargée
+  /// (les autres restent affichées).
+  final RxString avertissement = ''.obs;
+
   Future<void> _loadDataFromBackend(int studentId) async {
-    try {
-      // Charger les données en parallèle pour optimiser les performances
-      final results = await Future.wait([
-        NotesService.getNotesByStudentId(studentId),
-        EmploiService.getEmploiDuTemps(
+    final echecs = <String>[];
+
+    // Chaque bloc est indépendant : une panne sur l'un ne vide pas les autres.
+    Future<void> charger(String nom, Future<void> Function() action) async {
+      try {
+        await action();
+      } catch (_) {
+        echecs.add(nom);
+      }
+    }
+
+    await Future.wait([
+      charger('notes', () async {
+        notes.value = await NotesService.getNotesByStudentId(studentId);
+      }),
+      charger('emploi du temps', () async {
+        emploiDuTemps.value = await EmploiService.getEmploiDuTemps(
           studentClassName.value,
           studentId,
           classId: studentClassId.value,
-        ),
-        AbsencesService.getAbsencesByStudentId(studentId),
-      ]);
+        );
+      }),
+      charger('absences', () async {
+        absences.value =
+            await AbsencesService.getAbsencesByStudentId(studentId);
+      }),
+    ]);
 
-      notes.value = results[0] as List<NoteModel>;
-      emploiDuTemps.value = results[1] as List<EmploiModel>;
-      absences.value = results[2] as List<AbsenceModel>;
+    try {
+      bulletins.value = await BulletinService.getBulletinsByStudentId(studentId);
+    } catch (_) {
+      // Aucun bulletin encore généré : pas une erreur pour l'élève.
+      bulletins.clear();
+    }
 
-      try {
-        bulletins.value =
-            await BulletinService.getBulletinsByStudentId(studentId);
-      } catch (_) {
-        // Le bulletin n'est pas critique pour le reste de l'écran : on
-        // n'interrompt pas le chargement des notes/emploi/absences si
-        // aucun bulletin n'a encore été généré côté admin.
-        bulletins.clear();
-      }
-
-      notifications.value = await NotificationsService.getStudentNotifications(
-        studentId,
+    try {
+      notifications.value = NotificationsService.buildStudentNotifications(
+        notes: notes,
+        absences: absences,
         childName: studentFullName.value,
       );
       unreadCount.value = notifications.where((n) => !n.isRead).length;
+    } catch (_) {
+      notifications.clear();
+      unreadCount.value = 0;
+    }
 
-      // Calculer les moyennes
-      if (notes.isNotEmpty) {
-        double total = 0.0;
-        double totalCoeff = 0.0;
-        for (var note in notes) {
-          total += note.value * double.parse(note.coefficient);
-          totalCoeff += double.parse(note.coefficient);
+    // Moyennes officielles du back (même calcul que le bulletin)
+    moyennesParTrimestre.assignAll({1: 0.0, 2: 0.0, 3: 0.0});
+    moyenneGenerale.value = 0;
+    moyenneRecente.value = 0;
+    if (notes.isNotEmpty) {
+      await charger('moyennes', () async {
+        final moyennes =
+            await NotesService.moyennesOfficielles(studentId, notes);
+        moyennesParTrimestre.addAll(moyennes);
+        if (moyennes.isNotEmpty) {
+          moyenneGenerale.value =
+              moyennes.values.reduce((a, b) => a + b) / moyennes.length;
+          final dernier = moyennes.keys.reduce((a, b) => a > b ? a : b);
+          trimestreRecent.value = dernier;
+          moyenneRecente.value = moyennes[dernier] ?? 0.0;
+          if (selectedTrimestre.value == 0) selectedTrimestre.value = dernier;
         }
-        moyenneGenerale.value = totalCoeff > 0 ? total / totalCoeff : 0.0;
-      }
+      });
+    }
 
-      for (int t = 1; t <= 3; t++) {
-        final notesTrimestre = notes.where((n) => n.trimestre == t).toList();
-        if (notesTrimestre.isNotEmpty) {
-          double total = 0.0;
-          double totalCoeff = 0.0;
-          for (var note in notesTrimestre) {
-            total += note.value * double.parse(note.coefficient);
-            totalCoeff += double.parse(note.coefficient);
-          }
-          moyennesParTrimestre[t] = totalCoeff > 0 ? total / totalCoeff : 0.0;
-        }
-      }
-
-      int dernierTrimestre = 0;
-      for (int t = 3; t >= 1; t--) {
-        if (notes.any((n) => n.trimestre == t)) {
-          dernierTrimestre = t;
-          break;
-        }
-      }
-      if (dernierTrimestre > 0) {
-        trimestreRecent.value = dernierTrimestre;
-        moyenneRecente.value = moyennesParTrimestre[dernierTrimestre] ?? 0.0;
-        if (selectedTrimestre.value == 0) {
-          selectedTrimestre.value = dernierTrimestre;
-        }
-      }
-    } catch (e) {
-      throw Exception('Erreur lors du chargement des données: $e');
+    avertissement.value = echecs.isEmpty
+        ? ''
+        : 'Impossible de charger : ${echecs.join(', ')}. Tirez vers le bas pour réessayer.';
+    if (echecs.length >= 3) {
+      throw Exception('Serveur injoignable');
     }
   }
+
+  /// Type de période des notes (TRIMESTRE ou SEMESTRE) pour les libellés.
+  String get typePeriode => NotesService.typePeriodeDominant(notes);
 
   Future<void> loadStudentProfile(int studentId) async {
     if (studentId == 0) return;
@@ -187,7 +194,13 @@ class StudentHomeController extends BaseController {
       }
 
       if (inscriptionsJson.isNotEmpty) {
-        final inscription = inscriptionsJson.first as Map<String, dynamic>;
+        // Inscription de l'année active, sinon la plus récente
+        final inscription = (inscriptionsJson.cast<Map<String, dynamic>>().firstWhereOrNull(
+                  (i) =>
+                      (i['anneeScolaire'] as Map?)?['active'] == true &&
+                      (i['statut'] == null || i['statut'] == 'INSCRIT'),
+                ) ??
+            inscriptionsJson.first) as Map<String, dynamic>;
         final classe = inscription['classe'];
         final anneeScolaire = inscription['anneeScolaire'];
 
@@ -208,7 +221,10 @@ class StudentHomeController extends BaseController {
 
   List<NoteModel> get notesForSelectedTrimestre {
     if (selectedTrimestre.value == 0) return notes;
-    return notes.where((n) => n.trimestre == selectedTrimestre.value).toList();
+    final type = typePeriode;
+    return notes
+        .where((n) => n.trimestre == selectedTrimestre.value && n.typePeriode == type)
+        .toList();
   }
 
   void selectTrimestre(int trimestre) {
@@ -236,6 +252,7 @@ class StudentHomeController extends BaseController {
       }
     }
     unreadCount.value = 0;
+    NotificationsService.markManyAsRead(notifications.map((n) => n.id));
   }
 
   void markNotificationAsRead(String notificationId) {
@@ -254,6 +271,7 @@ class StudentHomeController extends BaseController {
       childName: notification.childName,
     );
     unreadCount.value = notifications.where((n) => !n.isRead).length;
+    NotificationsService.markAsRead(notificationId);
   }
 
   Future<void> downloadBulletinPdf(BulletinModel bulletin) async {
@@ -264,7 +282,10 @@ class StudentHomeController extends BaseController {
           'bulletin_${bulletin.periodeLabel.replaceAll(' ', '_')}.pdf';
       await BulletinService.downloadAndOpenPdf(bulletin.id, fileName);
     } catch (e) {
-      setError('Impossible de télécharger le bulletin : $e');
+      // Message visible (l'erreur d'écran n'est affichée que si rien n'est chargé)
+      Get.snackbar('Téléchargement impossible',
+          'Le bulletin n\'a pas pu être téléchargé. Vérifiez votre connexion.',
+          snackPosition: SnackPosition.BOTTOM);
     } finally {
       isDownloadingBulletin.value = false;
     }

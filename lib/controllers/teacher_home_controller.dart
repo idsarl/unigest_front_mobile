@@ -269,14 +269,22 @@ class TeacherHomeController extends GetxController {
     final seanceData = seances[index];
     final affectationId = seanceData['affectationId'] as int?;
     final matiere = seanceData['matiere'] as String;
-    if (affectationId == null) {
+    final seance = seanceData['seance'] as Map?;
+    final seanceId = int.tryParse(seance?['id']?.toString() ?? '');
+    if (seanceId == null && affectationId == null) {
       Get.snackbar('Erreur',
           'Impossible de démarrer la séance : affectation introuvable',
           snackPosition: SnackPosition.BOTTOM);
       return;
     }
     try {
-      await _repo.demarrerSeance(affectationId, matiere);
+      if (seanceId != null) {
+        // Séance déjà générée par le back (planifiée) : on la démarre par son id.
+        await _repo.demarrerSeanceParId(seanceId);
+      } else {
+        await _repo.demarrerSeance(affectationId!, matiere,
+            heureDebut: _hhmm(seanceData['heureDebut']?.toString()));
+      }
       await fetchDashboardData();
       Get.snackbar('Succès', 'Séance démarrée !',
           snackPosition: SnackPosition.BOTTOM);
@@ -290,7 +298,7 @@ class TeacherHomeController extends GetxController {
   Future<void> terminerSeance(int index) async {
     final seanceData = seances[index];
     final seance = seanceData['seance'] as Map?;
-    final seanceId = seance?['id'] as int?;
+    final seanceId = int.tryParse(seance?['id']?.toString() ?? '');
     if (seanceId == null) {
       Get.snackbar(
           'Erreur', 'Impossible de terminer la séance : séance introuvable',
@@ -306,5 +314,12 @@ class TeacherHomeController extends GetxController {
       Get.snackbar('Erreur', 'Impossible de terminer la séance : $e',
           snackPosition: SnackPosition.BOTTOM);
     }
+  }
+
+  /// "08:00:00" -> "08:00" (format attendu par le back).
+  String? _hhmm(String? heure) {
+    if (heure == null || heure.isEmpty) return null;
+    final parts = heure.split(':');
+    return parts.length >= 2 ? '${parts[0]}:${parts[1]}' : heure;
   }
 }

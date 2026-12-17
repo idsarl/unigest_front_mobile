@@ -91,20 +91,15 @@ class ParentHomeController extends BaseController {
       final notesList = results[0] as List<NoteModel>;
       final absencesList = results[1] as List<AbsenceModel>;
 
-      // Calculer la moyenne
+      // Moyenne officielle (back, même calcul que le bulletin) : moyenne des périodes
+      childAverages[childId] = 0.0;
       if (notesList.isNotEmpty) {
-        double total = 0.0;
-        double totalCoeff = 0.0;
-        for (var note in notesList) {
-          final coeff = double.tryParse(note.coefficient) ?? 1.0;
-          total += note.value * coeff;
-          totalCoeff += coeff;
+        final moyennes =
+            await NotesService.moyennesOfficielles(childIdVal, notesList);
+        if (moyennes.isNotEmpty) {
+          final m = moyennes.values.reduce((a, b) => a + b) / moyennes.length;
+          childAverages[childId] = double.parse(m.toStringAsFixed(2));
         }
-        childAverages[childId] = totalCoeff > 0
-            ? double.parse((total / totalCoeff).toStringAsFixed(2))
-            : 0.0;
-      } else {
-        childAverages[childId] = 0.0;
       }
 
       // Calculer le nombre d'absences

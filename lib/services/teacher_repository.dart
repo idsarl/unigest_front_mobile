@@ -138,22 +138,36 @@ class TeacherRepository {
     return data is List ? data : [];
   }
 
+  /// Démarre la séance d'un créneau. [heureDebut] = heure prévue du créneau (HH:mm),
+  /// pour que le back rattache la séance au bon créneau et n'en crée pas de doublon.
+  /// Pas de file hors ligne : il faut l'id de la séance renvoyé par le serveur.
   Future<Map<String, dynamic>> demarrerSeance(
     int affectationId,
-    String matiere,
-  ) async {
+    String matiere, {
+    String? heureDebut,
+  }) async {
     final data = await _api.post(
       '/api/seances/demarrer',
       query: {
         'affectationId': affectationId.toString(),
         'matiere': matiere,
+        if (heureDebut != null && heureDebut.isNotEmpty) 'heureDebut': heureDebut,
       },
+      queueIfOffline: false,
     );
     return Map<String, dynamic>.from(data as Map);
   }
 
+  /// Démarre une séance déjà créée (planifiée par le back).
+  Future<Map<String, dynamic>> demarrerSeanceParId(int seanceId) async {
+    final data =
+        await _api.patch('/api/seances/$seanceId/demarrer', queueIfOffline: false);
+    return Map<String, dynamic>.from(data as Map);
+  }
+
   Future<Map<String, dynamic>> terminerSeance(int seanceId) async {
-    final data = await _api.put('/api/seances/$seanceId/terminer');
+    final data =
+        await _api.put('/api/seances/$seanceId/terminer', queueIfOffline: false);
     return Map<String, dynamic>.from(data as Map);
   }
 
@@ -188,10 +202,14 @@ class TeacherRepository {
     return Map<String, dynamic>.from(data as Map);
   }
 
-  Future<void> saveAppels({
+  /// Enregistre l'appel. Renvoie true si au moins une requête a été mise en file
+  /// (hors ligne) au lieu d'être envoyée.
+  Future<bool> saveAppels({
     required int seanceId,
     required List<Map<String, dynamic>> students,
   }) async {
+    var enAttente = false;
+    bool queued(dynamic r) => r is Map && r['queued'] == true;
     final nouveaux = <Map<String, dynamic>>[];
     for (final s in students) {
       final appelId = s['appelId'] as int?;
@@ -200,7 +218,7 @@ class TeacherRepository {
       final motif = s['motif']?.toString();
 
       if (appelId != null) {
-        await _api.put(
+        final r = await _api.put(
           '/api/appels/$appelId',
           query: {
             'statut': statutApi,
@@ -208,6 +226,7 @@ class TeacherRepository {
             if (motif != null && motif.isNotEmpty) 'motif': motif,
           },
         );
+        enAttente = enAttente || queued(r);
       } else {
         nouveaux.add({
           'etudiantId': s['id'],
@@ -219,11 +238,13 @@ class TeacherRepository {
     }
 
     if (nouveaux.isNotEmpty) {
-      await _api.post('/api/appels/batch', body: {
+      final r = await _api.post('/api/appels/batch', body: {
         'seanceId': seanceId,
         'appels': nouveaux,
       });
+      enAttente = enAttente || queued(r);
     }
+    return enAttente;
   }
 
   Future<void> justifierAppel(int appelId, String motif) async {
@@ -322,24 +343,37 @@ class TeacherRepository {
     return null;
   }
 
-  Future<void> updateProfile({
+  /// Profil de l'utilisateur connecté (nom, prénom, email, téléphone).
+  Future<Map<String, dynamic>> getMyProfile() async {
+    final data = await _api.get('/api/auth/me');
+    return data is Map ? Map<String, dynamic>.from(data) : {};
+  }
+
+  /// Met à jour son propre profil via PUT /api/auth/me (route prévue pour ça :
+  /// mot de passe actuel exigé pour en changer, nouveau jeton renvoyé).
+  /// Le back efface le téléphone s'il n'est pas renvoyé : toujours le transmettre.
+  Future<Map<String, dynamic>> updateProfile({
     required String nom,
     required String prenom,
     required String email,
-    String? password,
+    String? telephone,
+    String? currentPassword,
+    String? newPassword,
   }) async {
-    final queryParams = {
-      'nom': nom,
-      'prenom': prenom,
-      'email': email,
-    };
-    if (password != null && password.isNotEmpty) {
-      queryParams['password'] = password;
-    }
-
-    await _api.put(
-      '/api/utilisateurs/$teacherId',
-      query: queryParams,
+    final data = await _api.put(
+      '/api/auth/me',
+      body: {
+        'nom': nom,
+        'prenom': prenom,
+        'email': email,
+        'telephone': telephone,
+        if (newPassword != null && newPassword.isNotEmpty) ...{
+          'currentPassword': currentPassword,
+          'newPassword': newPassword,
+        },
+      },
+      queueIfOffline: false,
     );
+    return data is Map ? Map<String, dynamic>.from(data) : {};
   }
 }

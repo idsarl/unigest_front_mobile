@@ -28,10 +28,13 @@ class _NoteViewState extends State<NoteView> {
 
   String _selectedType = 'DEVOIR';
 
+  // Mêmes valeurs que l'enum TypeNote du back. COMPOSITION compte à part dans le bulletin.
   final List<String> _typeEvaluationList = [
     'DEVOIR',
-    'EXAMEN',
     'INTERROGATION',
+    'COMPOSITION',
+    'EXAMEN',
+    'TP',
     'PARTICIPATION'
   ];
 
@@ -624,18 +627,20 @@ class _NoteViewState extends State<NoteView> {
                               final id = s['id'] as int;
                               return {
                                 'id': id,
+                                'name': s['name'],
                                 'note': _noteControllers[id]?.text,
                               };
                             }).toList();
 
+                            final bool ok;
                             if (_currentEvaluation != null) {
-                              await _controller.updateEvaluationNotes(
+                              ok = await _controller.updateEvaluationNotes(
                                 eval: _currentEvaluation!,
                                 studentNotes: notes,
                               );
                             } else {
                               final d = _selectedDateObj ?? DateTime.now();
-                              await _controller.saveEvaluationNotes(
+                              ok = await _controller.saveEvaluationNotes(
                                 title: _titreController.text.trim(),
                                 type: _selectedType,
                                 dateIso: d.toIso8601String().split('T').first,
@@ -645,8 +650,8 @@ class _NoteViewState extends State<NoteView> {
                                 studentNotes: notes,
                               );
                             }
-                            if (!_controller.isSaving.value &&
-                                _controller.error.isEmpty) {
+                            // En cas d'échec, on garde les notes saisies.
+                            if (ok && mounted) {
                               // Réinitialiser les contrôleurs
                               _titreController.clear();
                               _dateController.clear();
@@ -721,8 +726,39 @@ class _NoteViewState extends State<NoteView> {
           _buildDropdownField(
             currentValue: _selectedType,
             items: _typeEvaluationList,
+            labelOf: _controller.typeLabel,
             onChanged: (val) => setState(() => _selectedType = val!),
           ),
+          _buildFieldLabel("Période"),
+          Obx(() => Row(
+                children: [
+                  Expanded(
+                    child: _buildDropdownField(
+                      currentValue: _controller.typePeriode.value,
+                      items: const ['TRIMESTRE', 'SEMESTRE'],
+                      labelOf: (v) => v == 'SEMESTRE' ? 'Semestre' : 'Trimestre',
+                      onChanged: (v) {
+                        if (v != null) _controller.setTypePeriode(v);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _buildDropdownField(
+                      currentValue: _controller.periode.value.toString(),
+                      items: _controller.periodesDisponibles
+                          .map((e) => e.toString())
+                          .toList(),
+                      labelOf: (v) => NoteController.periodeLabel(
+                          _controller.typePeriode.value, v),
+                      onChanged: (v) {
+                        final p = int.tryParse(v ?? '');
+                        if (p != null) _controller.setPeriode(p);
+                      },
+                    ),
+                  ),
+                ],
+              )),
           _buildFieldLabel("Date de l'évaluation"),
           _buildTextField(
             controller: _dateController,
@@ -828,6 +864,7 @@ class _NoteViewState extends State<NoteView> {
     required String currentValue,
     required List<String> items,
     required ValueChanged<String?>? onChanged,
+    String Function(String)? labelOf,
   }) {
     return Container(
       width: double.infinity,
@@ -844,7 +881,8 @@ class _NoteViewState extends State<NoteView> {
           items: items.map((String val) {
             return DropdownMenuItem<String>(
               value: val,
-              child: Text(val, style: AppTextStyles.bodyMedium),
+              child: Text(labelOf?.call(val) ?? val,
+                  style: AppTextStyles.bodyMedium),
             );
           }).toList(),
           onChanged: onChanged,

@@ -1,3 +1,4 @@
+import '../core/config/app_config.dart';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -5,7 +6,6 @@ import 'package:get/get.dart';
 import 'package:stomp_dart_client/stomp.dart';
 import 'package:stomp_dart_client/stomp_config.dart';
 import 'package:stomp_dart_client/stomp_frame.dart';
-import '../core/constants/app_constants.dart';
 import '../core/session/app_session.dart';
 import '../core/utils/presence_utils.dart';
 import '../services/teacher_repository.dart';
@@ -107,7 +107,7 @@ class ParentController extends GetxController {
 
     _stompClient = StompClient(
       config: StompConfig.sockJS(
-        url: '${AppConstants.baseUrl}/ws',
+        url: AppConfig.wsUrl,
         stompConnectHeaders: {
           'Authorization': 'Bearer $token',
         },

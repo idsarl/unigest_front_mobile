@@ -1,3 +1,4 @@
+import 'dart:async' as async;
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -110,8 +111,8 @@ class ApiService {
       );
       return _handleResponse(response);
     } catch (e) {
-      // Si erreur réseau, ajoute à la file d'attente
-      if (queueIfOffline) {
+      // Seule une vraie coupure réseau part dans la file ; un refus du serveur remonte.
+      if (queueIfOffline && _isNetworkError(e)) {
         await _hive.addQueuedRequest({
           'method': 'POST',
           'endpoint': endpoint,
@@ -150,7 +151,8 @@ class ApiService {
       );
       return _handleResponse(response);
     } catch (e) {
-      if (queueIfOffline) {
+      // Seule une vraie coupure réseau part dans la file ; un refus du serveur remonte.
+      if (queueIfOffline && _isNetworkError(e)) {
         await _hive.addQueuedRequest({
           'method': 'PUT',
           'endpoint': endpoint,
@@ -189,7 +191,8 @@ class ApiService {
       );
       return _handleResponse(response);
     } catch (e) {
-      if (queueIfOffline) {
+      // Seule une vraie coupure réseau part dans la file ; un refus du serveur remonte.
+      if (queueIfOffline && _isNetworkError(e)) {
         await _hive.addQueuedRequest({
           'method': 'PATCH',
           'endpoint': endpoint,
@@ -220,7 +223,8 @@ class ApiService {
           await http.delete(_uri(endpoint, query), headers: _headers());
       return _handleResponse(response);
     } catch (e) {
-      if (queueIfOffline) {
+      // Seule une vraie coupure réseau part dans la file ; un refus du serveur remonte.
+      if (queueIfOffline && _isNetworkError(e)) {
         await _hive.addQueuedRequest({
           'method': 'DELETE',
           'endpoint': endpoint,
@@ -255,6 +259,10 @@ class ApiService {
             await put(endpoint,
                 body: body, query: queryParams, queueIfOffline: false);
             break;
+          case 'PATCH':
+            await patch(endpoint,
+                body: body, query: queryParams, queueIfOffline: false);
+            break;
           case 'DELETE':
             await delete(endpoint, query: queryParams, queueIfOffline: false);
             break;
@@ -262,17 +270,25 @@ class ApiService {
         // Supprime la requête de la file une fois traitée
         await _hive.removeQueuedRequest(req['id'] as String);
       } catch (e) {
-        // 401/403 = jamais autorisé pour cet utilisateur : supprimer définitivement
-        if (e is UnauthorizedException || e is ForbiddenException) {
+        // Le serveur a répondu (400, 403, 404, 500...) : la requête ne passera jamais
+        // telle quelle, on la retire. Seule une coupure réseau la garde pour plus tard.
+        if (!_isNetworkError(e)) {
+          debugPrint('Requête hors ligne abandonnée (${req['method']} ${req['endpoint']}) : $e');
           await _hive.removeQueuedRequest(req['id'] as String);
         }
-        // autre erreur réseau : garder pour la prochaine tentative
       }
     }
   }
 
   /// Vide la file des requêtes en attente (à appeler à la connexion/déconnexion)
   Future<void> clearQueuedRequests() => _hive.clearQueuedRequests();
+
+  /// Vrai seulement si le serveur n'a pas pu être joint (pas de réponse HTTP).
+  bool _isNetworkError(Object e) =>
+      e is SocketException ||
+      e is http.ClientException ||
+      e is async.TimeoutException ||
+      e is NetworkException;
 
   dynamic _handleResponse(http.Response response) {
     if (response.statusCode == 204) return {};

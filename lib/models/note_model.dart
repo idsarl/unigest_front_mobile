@@ -6,9 +6,10 @@ class NoteModel {
   final double maxNote;
   final String coefficient;
   final String date;
-  final String type; // 'devoir', 'interrogation', 'examen'
+  final String type; // 'devoir', 'interrogation', 'examen', 'composition', 'tp', 'participation'
   final String? comment;
-  final int trimestre; // 1, 2, or 3
+  final int trimestre; // numéro de période (1, 2, 3)
+  final String typePeriode; // 'TRIMESTRE' ou 'SEMESTRE'
 
   NoteModel({
     required this.id,
@@ -21,6 +22,7 @@ class NoteModel {
     required this.type,
     this.comment,
     required this.trimestre,
+    this.typePeriode = 'TRIMESTRE',
   });
 
   factory NoteModel.fromJson(Map<String, dynamic> json) {
@@ -35,6 +37,7 @@ class NoteModel {
       type: json['type'] ?? 'devoir',
       comment: json['comment'],
       trimestre: json['trimestre'] ?? 1,
+      typePeriode: json['typePeriode'] ?? 'TRIMESTRE',
     );
   }
 
@@ -50,6 +53,7 @@ class NoteModel {
       'type': type,
       'comment': comment,
       'trimestre': trimestre,
+      'typePeriode': typePeriode,
     };
   }
 

@@ -34,12 +34,13 @@ class ParentProfileController extends BaseController {
     }
   }
 
+  /// Déconnexion complète : jeton, session en mémoire, file hors ligne et cache.
   Future<void> logout() async {
     try {
       await StorageService.logout();
-      Get.offAllNamed('/auth');
+      await Get.find<AuthController>().logout();
     } catch (e) {
-      setError(e.toString());
+      Get.offAllNamed('/auth');
     }
   }
 }

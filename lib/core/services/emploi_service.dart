@@ -20,18 +20,20 @@ class EmploiService {
             json['enseignant'] ?? affectation['enseignant'] ?? {};
         final matiere = json['matiere'];
 
-        // Filtrer par le nom de la classe de l'étudiant
+        // Pause commune à toute l'école (créneau sans classe) : on l'affiche aussi
+        final pauseGlobale = classe is Map && classe['id'] == null;
+        // Filtrer par la classe de l'étudiant
         final sameClass = classId != null && classId > 0
             ? classe['id']?.toString() == classId.toString()
             : classe['nom']?.toString().toLowerCase() ==
                 className.toLowerCase();
 
-        if (sameClass) {
+        if (sameClass || pauseGlobale) {
           final days = _extractDays(json);
 
           final teacherName = enseignant['nom'] != null
-              ? '${enseignant['prenom'] ?? ''} ${enseignant['nom']}'
-              : 'Enseignant';
+              ? '${enseignant['prenom'] ?? ''} ${enseignant['nom']}'.trim()
+              : (pauseGlobale ? '' : 'Enseignant');
 
           for (final dayOfWeek in days) {
             list.add(EmploiModel(
@@ -42,7 +44,10 @@ class EmploiService {
               endTime: _formatTime(json['heureFin']),
               subject: matiere is Map<String, dynamic>
                   ? matiere['nom']?.toString() ?? 'Cours'
-                  : matiere?.toString() ?? 'Cours',
+                  : matiere?.toString() ??
+                      (pauseGlobale
+                          ? (json['description']?.toString() ?? 'Pause')
+                          : 'Cours'),
               teacher: teacherName,
               // Le backend ne possede pas encore de champ "salle" dedie.
               // Ne pas inventer une valeur : utiliser celle de l'API si elle
@@ -60,19 +65,14 @@ class EmploiService {
     }
   }
 
+  /// Emploi du temps de la classe. Plus de repli sur GET /seances : cette route
+  /// renvoyait toutes les séances de l'école et est réservée au personnel.
   static Future<List<dynamic>> _loadRawSchedule(int? classId) async {
-    if (classId != null && classId > 0) {
-      final emploiResponse =
-          await ApiService.get('/emplois-du-temps/classe/$classId');
-      final emploiData = ApiService.decodeJson(emploiResponse);
-      if (emploiData is List && emploiData.isNotEmpty) {
-        return emploiData;
-      }
-    }
-
-    final seancesResponse = await ApiService.get('/seances');
-    final seancesData = ApiService.decodeJson(seancesResponse);
-    return seancesData is List ? seancesData : [];
+    if (classId == null || classId <= 0) return [];
+    final emploiResponse =
+        await ApiService.get('/emplois-du-temps/classe/$classId');
+    final emploiData = ApiService.decodeJson(emploiResponse);
+    return emploiData is List ? emploiData : [];
   }
 
   static List<String> _extractDays(Map<String, dynamic> json) {

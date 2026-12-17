@@ -277,6 +277,28 @@ class _AppelViewState extends State<AppelView> {
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     children: [
+                      Obx(() => _controller.infoSeance.isEmpty
+                          ? const SizedBox.shrink()
+                          : Container(
+                              width: double.infinity,
+                              margin: const EdgeInsets.only(bottom: 12),
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: AppColors.warning.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.info_outline,
+                                      color: AppColors.warning, size: 20),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(_controller.infoSeance.value,
+                                        style: AppTextStyles.bodySecondary),
+                                  ),
+                                ],
+                              ),
+                            )),
                       Row(
                         children: [
                           // Dropdown Classe
@@ -519,7 +541,8 @@ class _AppelViewState extends State<AppelView> {
                   Expanded(
                     child: Obx(() => ElevatedButton(
                           onPressed: (_controller.isSaving.value ||
-                                  _controller.isAppelSaved.value)
+                                  _controller.isAppelSaved.value ||
+                                  !_controller.canSave)
                               ? null
                               : _controller.saveAppels,
                           style: _controller.isAppelSaved.value

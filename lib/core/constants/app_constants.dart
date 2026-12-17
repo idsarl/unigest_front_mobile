@@ -1,24 +1,14 @@
-import 'package:flutter/foundation.dart';
+import '../config/app_config.dart';
 
 /// Application-level constants
 class AppConstants {
   /// Application name
   static const String appName = 'unigest_app';
 
-  static String get baseUrl {
-    if (kIsWeb) {
-      return 'http://localhost:5400';
-    } else if (defaultTargetPlatform == TargetPlatform.android) {
-      return 'https://192.168.100.79/api';
-      // return 'https://api.unigest.com/api';
-      // return 'http://192.168.1.29:5400';
-    } else {
-      return 'http://localhost:5400';
-    }
-  }
-  /// URL du backend Spring en ligne, utilisée par le module enseignant
-  /// (notes, appels, emploi du temps, messagerie/websocket).
-  // static const String baseUrl = 'https://api.lyuni-gest.com';
+  /// Racine du serveur (sans /api) : déléguée à [AppConfig], seule source de l'adresse.
+  /// Utilisée par la couche enseignant (services/api_service.dart), dont les chemins
+  /// commencent par /api.
+  static String get baseUrl => AppConfig.serverUrl;
 
 
   static const String tokenKey = 'auth_token';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide ErrorWidget;
 import 'package:get/get.dart';
 import '../controllers/student_home_controller.dart';
 import '../../auth/controllers/auth_controller.dart';
@@ -8,6 +8,7 @@ import '../../../core/theme/app_dimens.dart';
 import '../../../models/notification_model.dart';
 import '../../../models/bulletin_model.dart';
 import '../../../widgets/common/state_widgets.dart';
+import '../../../widgets/common/warning_banner.dart';
 
 class StudentHomeView extends GetView<StudentHomeController> {
   const StudentHomeView({super.key});
@@ -19,10 +20,22 @@ class StudentHomeView extends GetView<StudentHomeController> {
       body: Column(
         children: [
           _buildHeader(),
+          Obx(() => WarningBanner(
+                message: controller.avertissement.value,
+                onRetry: controller.loadData,
+              )),
           Expanded(
             child: Obx(() {
               if (controller.isLoading) {
                 return const LoadingWidget();
+              }
+              // Échec complet (serveur injoignable) : on le dit au lieu d'un écran vide
+              if (controller.error != null && controller.notes.isEmpty) {
+                return ErrorWidget(
+                  title: 'Chargement impossible',
+                  message: 'Vérifiez votre connexion puis réessayez.',
+                  onRetry: controller.loadData,
+                );
               }
               return IndexedStack(
                 index: controller.currentIndex.value,
@@ -232,7 +245,7 @@ class StudentHomeView extends GetView<StudentHomeController> {
             _buildHomeSectionHeader(
               controller.selectedTrimestre.value == 0
                   ? 'Toutes les notes'
-                  : 'Notes du trimestre ${controller.selectedTrimestre.value}',
+                  : 'Notes du ${controller.typePeriode == 'SEMESTRE' ? 'semestre' : 'trimestre'} ${controller.selectedTrimestre.value}',
               'Toutes les périodes',
               () => controller.selectTrimestre(0),
             ),
@@ -457,7 +470,7 @@ class StudentHomeView extends GetView<StudentHomeController> {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  '${emploi.dayOfWeek} • ${emploi.formattedTime} • ${emploi.classroom}',
+                  [emploi.dayOfWeek, emploi.formattedTime, emploi.classroom].where((e) => e.trim().isNotEmpty).join(' • '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppTextStyles.label,
@@ -651,21 +664,18 @@ class StudentHomeView extends GetView<StudentHomeController> {
           offset: Offset(0, 30 * (1 - value)),
           child: Opacity(
             opacity: value,
-            child: Row(
-              children: [
-                Expanded(
-                  child: _buildTrimestreCard(1),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _buildTrimestreCard(2),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _buildTrimestreCard(3),
-                ),
-              ],
-            ),
+            // 3 cartes en trimestres, 2 en semestres
+            child: Obx(() {
+              final nb = controller.typePeriode == 'SEMESTRE' ? 2 : 3;
+              return Row(
+                children: [
+                  for (int p = 1; p <= nb; p++) ...[
+                    if (p > 1) const SizedBox(width: 12),
+                    Expanded(child: _buildTrimestreCard(p)),
+                  ],
+                ],
+              );
+            }),
           ),
         );
       },
@@ -699,7 +709,7 @@ class StudentHomeView extends GetView<StudentHomeController> {
           child: Column(
             children: [
               Text(
-                'T$trimestre',
+                '${controller.typePeriode == 'SEMESTRE' ? 'S' : 'T'}$trimestre',
                 style: AppTextStyles.label.copyWith(color: isSelected
                       ? Colors.white.withOpacity(0.85)
                       : AppColors.textSecondary),
@@ -1222,7 +1232,7 @@ class StudentHomeView extends GetView<StudentHomeController> {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  '${emploi.dayOfWeek} • ${emploi.formattedTime} • ${emploi.classroom}',
+                  [emploi.dayOfWeek, emploi.formattedTime, emploi.classroom].where((e) => e.trim().isNotEmpty).join(' • '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppTextStyles.label,

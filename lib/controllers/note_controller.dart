@@ -19,6 +19,61 @@ class NoteController extends GetxController {
   final RxList<Map<String, dynamic>> evaluations = <Map<String, dynamic>>[].obs;
   final RxList<Map<String, dynamic>> students = <Map<String, dynamic>>[].obs;
 
+  /// Période des nouvelles évaluations (comme le front web) : TRIMESTRE/SEMESTRE + numéro.
+  /// Le dernier choix est retenu ; à défaut, la période en cours d'après le mois.
+  final RxString typePeriode = 'TRIMESTRE'.obs;
+  final RxInt periode = 1.obs;
+
+  static const _kTypePeriode = 'note_type_periode';
+  static const _kPeriode = 'note_periode';
+
+  /// Les notes sont stockées sur 20 par le back.
+  static const double baremeServeur = 20;
+
+  List<int> get periodesDisponibles =>
+      typePeriode.value == 'SEMESTRE' ? [1, 2] : [1, 2, 3];
+
+  void setTypePeriode(String value) {
+    typePeriode.value = value;
+    if (!periodesDisponibles.contains(periode.value)) {
+      periode.value = _periodeParDefaut(value);
+    }
+    _savePeriode();
+  }
+
+  void setPeriode(int value) {
+    periode.value = value;
+    _savePeriode();
+  }
+
+  void _savePeriode() {
+    HiveService.instance.saveCache(_kTypePeriode, typePeriode.value);
+    HiveService.instance.saveCache(_kPeriode, periode.value);
+  }
+
+  void _restorePeriode() {
+    final t = HiveService.instance.getCache(_kTypePeriode)?.toString();
+    typePeriode.value = (t == 'SEMESTRE' || t == 'TRIMESTRE') ? t! : 'TRIMESTRE';
+    final p = int.tryParse(HiveService.instance.getCache(_kPeriode)?.toString() ?? '');
+    periode.value = (p != null && periodesDisponibles.contains(p))
+        ? p
+        : _periodeParDefaut(typePeriode.value);
+  }
+
+  /// Année scolaire de septembre à juin.
+  int _periodeParDefaut(String type) {
+    final m = DateTime.now().month;
+    if (type == 'SEMESTRE') return (m >= 9 || m == 1) ? 1 : 2;
+    if (m >= 9) return 1;
+    if (m <= 3) return 2;
+    return 3;
+  }
+
+  static String periodeLabel(String? type, dynamic numero) {
+    if (numero == null) return '';
+    return type == 'SEMESTRE' ? 'Semestre $numero' : 'Trimestre $numero';
+  }
+
   Map<String, dynamic>? get selectedAffectation {
     if (affectations.isEmpty) return null;
     final i = selectedAffectationIndex.value.clamp(0, affectations.length - 1);
@@ -57,6 +112,7 @@ class NoteController extends GetxController {
   @override
   void onInit() {
     super.onInit();
+    _restorePeriode();
     loadData();
   }
 
@@ -120,13 +176,20 @@ class NoteController extends GetxController {
                 '${l[0]}-${l[1].toString().padLeft(2, '0')}-${l[2].toString().padLeft(2, '0')}';
           }
         }
-        final key = '$type|$date';
+        final per = int.tryParse(n['periode']?.toString() ?? '');
+        final typePer = n['typePeriode']?.toString();
+        final key = '$type|$date|$typePer|$per';
         grouped.putIfAbsent(
           key,
           () => {
             'type': type,
             'date': date,
-            'dateLabel': _formatDateLabel(date),
+            'periode': per,
+            'typePeriode': typePer,
+            'dateLabel': [
+              _formatDateLabel(date),
+              periodeLabel(typePer, per),
+            ].where((e) => e.isNotEmpty).join(' · '),
             'title': HiveService.instance
                     .getCache('titre_eval_${affId}_${type}_$date') ??
                 _typeLabel(type),
@@ -159,7 +222,9 @@ class NoteController extends GetxController {
     }
   }
 
-  Future<void> saveEvaluationNotes({
+  /// Publie les notes d'une nouvelle évaluation. Renvoie true si c'est enregistré.
+  /// Les notes saisies sur [noteMax] sont ramenées sur 20 (barème du serveur).
+  Future<bool> saveEvaluationNotes({
     required String title,
     required String type,
     required String dateIso,
@@ -168,30 +233,42 @@ class NoteController extends GetxController {
   }) async {
     final affId = affectationId;
     final matId = matiereId;
-    if (affId == null || matId == null) return;
+    if (affId == null || matId == null) return false;
+    if (noteMax <= 0) {
+      Get.snackbar('Erreur', 'La note maximale doit être supérieure à 0',
+          snackPosition: SnackPosition.BOTTOM);
+      return false;
+    }
+
+    final batch = <Map<String, dynamic>>[];
+    for (final s in studentNotes) {
+      final saisie = parseNote(s['note']);
+      if (saisie == null) continue;
+      if (saisie < 0 || saisie > noteMax) {
+        Get.snackbar('Note invalide',
+            '${s['name'] ?? 'Un élève'} : $saisie n\'est pas entre 0 et ${_fmt(noteMax)}',
+            snackPosition: SnackPosition.BOTTOM);
+        return false;
+      }
+      batch.add({
+        'etudiantId': s['id'],
+        'affectationId': affId,
+        'matiereId': matId,
+        'valeur': _surVingt(saisie, noteMax),
+        'type': type,
+        'periode': periode.value,
+        'typePeriode': typePeriode.value,
+        'dateEvaluation': dateIso,
+      });
+    }
+    if (batch.isEmpty) {
+      Get.snackbar('Info', 'Aucune note à enregistrer',
+          snackPosition: SnackPosition.BOTTOM);
+      return false;
+    }
 
     isSaving.value = true;
     try {
-      final batch = <Map<String, dynamic>>[];
-      for (final s in studentNotes) {
-        final valeur = double.tryParse(s['note']?.toString() ?? '');
-        if (valeur == null) continue;
-        batch.add({
-          'etudiantId': s['id'],
-          'affectationId': affId,
-          'matiereId': matId,
-          'valeur': valeur,
-          'type': type,
-          'periode': 1,
-          'typePeriode': 'SEMESTRE',
-          'dateEvaluation': dateIso,
-        });
-      }
-      if (batch.isEmpty) {
-        Get.snackbar('Info', 'Aucune note à enregistrer',
-            snackPosition: SnackPosition.BOTTOM);
-        return;
-      }
 
       await _repo.saveNotesBatch(batch);
 
@@ -211,6 +288,7 @@ class NoteController extends GetxController {
           Get.find<TeacherHomeController>().fetchDashboardData();
         }
       } catch (_) {}
+      return true;
     } catch (e) {
       String errorMsg = e.toString();
       if (errorMsg.contains('Duplicate entry') ||
@@ -233,6 +311,7 @@ class NoteController extends GetxController {
           backgroundColor: Colors.orange.shade800,
           colorText: Colors.white,
           duration: const Duration(seconds: 5));
+      return false;
     } finally {
       isSaving.value = false;
     }
@@ -262,13 +341,21 @@ class NoteController extends GetxController {
 
   /// Modifie les notes déjà publiées d'une évaluation existante (édition),
   /// et crée une note pour les étudiants qui n'en avaient pas encore.
-  Future<void> updateEvaluationNotes({
+  Future<bool> updateEvaluationNotes({
     required Map<String, dynamic> eval,
     required List<Map<String, dynamic>> studentNotes,
   }) async {
     final affId = affectationId;
     final matId = matiereId;
-    if (affId == null || matId == null) return;
+    if (affId == null || matId == null) return false;
+    for (final s in studentNotes) {
+      final v = parseNote(s['note']);
+      if (v != null && (v < 0 || v > baremeServeur)) {
+        Get.snackbar('Note invalide', '$v n\'est pas entre 0 et 20',
+            snackPosition: SnackPosition.BOTTOM);
+        return false;
+      }
+    }
 
     isSaving.value = true;
     try {
@@ -283,7 +370,7 @@ class NoteController extends GetxController {
         final existing = existingByStudentId[studentId];
         final noteId = existing?['noteId'] as int?;
         final valeurStr = s['note']?.toString().trim() ?? '';
-        final valeur = double.tryParse(valeurStr);
+        final valeur = parseNote(valeurStr);
 
         if (noteId != null) {
           if (valeur == null) continue;
@@ -298,8 +385,9 @@ class NoteController extends GetxController {
               'matiereId': matId,
               'valeur': valeur,
               'type': type,
-              'periode': 1,
-              'typePeriode': 'SEMESTRE',
+              // Même période que l'évaluation existante
+              'periode': eval['periode'] ?? periode.value,
+              'typePeriode': eval['typePeriode'] ?? typePeriode.value,
               'dateEvaluation': dateIso,
             }
           ]);
@@ -311,6 +399,7 @@ class NoteController extends GetxController {
           snackPosition: SnackPosition.BOTTOM,
           backgroundColor: Colors.green,
           colorText: Colors.white);
+      return true;
     } catch (e) {
       String errorMsg = e.toString();
       if (errorMsg.contains('"message":')) {
@@ -325,6 +414,7 @@ class NoteController extends GetxController {
           backgroundColor: Colors.orange.shade800,
           colorText: Colors.white,
           duration: const Duration(seconds: 5));
+      return false;
     } finally {
       isSaving.value = false;
     }
@@ -380,8 +470,26 @@ class NoteController extends GetxController {
         return 'Interrogation';
       case 'PARTICIPATION':
         return 'Participation';
+      case 'COMPOSITION':
+        return 'Composition';
+      case 'TP':
+        return 'TP';
       default:
         return type;
     }
   }
+
+  String typeLabel(String type) => _typeLabel(type);
+
+  /// Accepte "12,5" comme "12.5".
+  static double? parseNote(dynamic v) =>
+      double.tryParse(v?.toString().trim().replaceAll(',', '.') ?? '');
+
+  double _surVingt(double saisie, double noteMax) {
+    if (noteMax == baremeServeur) return saisie;
+    final v = saisie * baremeServeur / noteMax;
+    return (v * 100).round() / 100; // 2 décimales
+  }
+
+  String _fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
 }

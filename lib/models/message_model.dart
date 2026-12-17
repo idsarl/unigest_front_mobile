@@ -7,6 +7,8 @@ class MessageModel {
   final bool isRead;
   final String senderName;
   final String receiverName;
+  /// Vrai si le message a été envoyé par l'utilisateur connecté (champ « mine » du back).
+  final bool isMine;
 
   MessageModel({
     required this.id,
@@ -17,6 +19,7 @@ class MessageModel {
     this.isRead = false,
     required this.senderName,
     required this.receiverName,
+    this.isMine = false,
   });
 
   factory MessageModel.fromJson(Map<String, dynamic> json) {

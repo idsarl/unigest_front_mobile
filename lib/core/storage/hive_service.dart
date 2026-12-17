@@ -112,6 +112,23 @@ class HiveService {
     await box.clear();
   }
 
+  /// À la déconnexion : supprime les données en cache du compte (emploi du temps,
+  /// réponses GET, conversations) pour que le compte suivant ne les voie pas.
+  /// Garde les préférences par utilisateur (notifications lues, période des notes).
+  Future<void> clearUserCache() async {
+    final cache = Hive.box(_boxCache);
+    final aSupprimer = cache.keys.where((k) {
+      final key = k.toString();
+      return !key.startsWith('notifications_lues_') &&
+          key != 'note_type_periode' &&
+          key != 'note_periode';
+    }).toList();
+    await cache.deleteAll(aSupprimer);
+    for (final name in [_boxConversations, _boxMessages]) {
+      if (Hive.isBoxOpen(name)) await Hive.box(name).clear();
+    }
+  }
+
   // --- Conversations et messages ---
 
   /// Sauvegarde une conversation
